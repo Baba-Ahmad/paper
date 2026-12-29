@@ -2,7 +2,7 @@
 
 Prepare real photographs with two linked reference measurements for each UAV. The position is the annotated **camera-relative 3D centre (X, Y, Z) in metres**. The slant range is the Euclidean distance from the camera to that same centre. The default interval is **200 ≤ range < 300 m**.
 
-[AntiUAV3D-real](https://huggingface.co/datasets/stanginch/AntiUAV3D) is the only source in this release. Its public training annotations contain **6,911 eligible observations from seven recording IDs**. The workflow exports images paired with YOLO labels, per-frame calibration and separate reference tables. It does not train a model.
+[AntiUAV3D-real](https://huggingface.co/datasets/stanginch/AntiUAV3D) supplies the 200–300 m benchmark. A separate [MAV6D indoor control](#indoor-control) uses the same output fields for close-range experiments. The AntiUAV3D public training annotations contain **6,911 eligible observations from seven recording IDs**. The workflow exports images paired with YOLO labels, per-frame calibration and separate reference tables. It does not train a model.
 
 | Dataset view | Observations | What is prepared |
 |---|---:|---|
@@ -69,11 +69,42 @@ The starter tables live in `data/long-xyz/antiuav3d/`. Join them on `id`. Paths 
 
 Images and intrinsics are the inference inputs. Use identifiers, file paths and partition labels for lookup only. Keep reference coordinates, projected centres, distance, aircraft labels and boxes out of automatic inference. Work on a copy for detector training because generated cache files invalidate the original ledger.
 
+## Indoor control
+
+Use this optional command to study bounding-box changes on **135 real Phantom 4 images at 1.70–5.26 m**. It keeps 100 images for training and 35 for development across two held-out sequences. All seven sequences come from the authors' training list. The sample is for development only. Keep its results separate from the 200–300 m results.
+
+```bash
+python -m uavrange mav6d --out data/indoor --val-group 03_0301 --val-group 03_0310
+python -m uavrange verify data/indoor
+```
+
+The command requests the selected files from [Westlake University](https://westlakeu-my.sharepoint.com/:f:/g/personal/zhao_lab_westlake_edu_cn/EkrnS8qa6tpLmjUKE5xJ6FkBLQTdV2NFWDYU5LlF0Lbfeg?e=pTbvFf). If SharePoint requires browser access, add `--local /path/to/MAV6D` pointing to the folder containing `util.py` and `phantom4/`. Preserve the [listed source paths](uavrange/mav6d.sha256) and original bytes. Downloads are checked before caching. Omitting both holdouts puts all images in training.
+
+Read `data/indoor/mav6d/inputs.csv` and `ground_truth.csv` as above. For these original distorted JPEGs, also read the five OpenCV distortion coefficients from `summary.json` under `sources.mav6d.distortion_k1_k2_p1_p2_k3`. The reference is the centre of the authors' model cuboid. Its projected corners determine the 2D box. See [geometry and exclusions](docs/SOURCES.md#mav6d-indoor-control).
+
+## Compare the same images before and after box refinement
+
+First create a blank CSV from the development IDs. Use either `data/long-xyz` or `data/indoor` as the bundle.
+
+```bash
+python -m uavrange compare data/long-xyz --template --out predictions.csv
+```
+
+Have the inference pipeline produce two copies, `raw.csv` and `refined.csv`. Keep the detector, candidate selection, range estimator, camera information and image IDs fixed. Run the estimator once with the original detection and again with the refined box, including recropping where applicable. Choose any candidate or fallback without consulting the reference. Fit corrections using training data only.
+
+Each CSV must contain `id,xmin_px,ymin_px,xmax_px,ymax_px,slant_m`. Give one row per development ID with the final box in original image pixels and a positive predicted distance in metres. Leave all five numeric fields blank if the pipeline cannot return a box and range. Keep missing rows in the file. A fallback to the original prediction should retain its values.
+
+```bash
+python -m uavrange compare data/long-xyz --raw raw.csv --refined refined.csv --out comparison.json
+```
+
+The report counts available predictions separately for each method. Mean box IoU, range MAE and RMSE are evaluated on the intersection, with no IoU threshold. For `refined_minus_raw`, negative errors and positive IoU changes favour refinement. Check availability alongside these changes. Zero paired observations yield counts only. Results include 50 m bands, short sides below or at least 16 pixels and individual recordings. `better_iou_worse_range` counts frames where overlap improved but absolute range error grew. These are frame averages on development data. Repeated frames from a single recording are correlated.
+
 ## Measurement and split rules
 
 * X points right, Y down, Z forward in the camera frame. Optical depth is Z. Compute slant range as `sqrt(X² + Y² + Z²)`. Ground-referenced coordinates require a separate surveyed camera transform.
-* Project the reference centre as `u = fx × X / Z + cx` and `v = fy × Y / Z + cy`. The verifier checks that it lies inside the supplied box and preserves it separately from the box midpoint. Agreement is an internal consistency check because the authors generated the boxes from projected 3D cuboids.
+* For AntiUAV3D, project the reference centre as `u = fx × X / Z + cx` and `v = fy × Y / Z + cy`. The verifier checks that it lies inside the supplied box and preserves it separately from the box midpoint. Agreement is an internal consistency check because the authors generated the boxes from projected 3D cuboids.
 * The starter samples 20 frame IDs from each eligible recording. Within each recording and 100 m interval, frames are sorted by identifier and sampled at equally spaced positions. For the starter only, holding out 0006 and 0022 places both aircraft types and sub-16-pixel targets on each side of the split. These IDs are illustrative development groups. The sample changes the original range distribution.
 * Only the publisher's training partition is eligible. No official test data are used. Recording IDs do not establish independent flights. The small sample is for pipeline verification, with no accuracy or generalization claim.
 
-See [provenance](docs/SOURCES.md) and [validation results](docs/VALIDATION.md) for the evidence, limitations and reproduction hashes. This repository stores preparation code, tests and aggregate counts. The source images and per-frame labels are retrieved locally.
+See [provenance](docs/SOURCES.md) and [validation results](docs/VALIDATION.md) for the evidence, limitations and reproduction hashes. This repository stores preparation and comparison code, source checksums, tests and aggregate counts. The source images and per-frame labels are retrieved locally.

@@ -52,12 +52,27 @@ class Target:
             f"Invalid original box for {self.group}/{self.frame}",
         )
         require(math.isfinite(self.distance) and self.distance > 0, "Invalid distance")
-        require(self.source == "antiuav3d", "Unsupported source")
-        require(
-            re.fullmatch("train_seq_[0-9]{4}", self.group)
-            and re.fullmatch(r"[0-9]{6}\.jpg", self.frame),
-            "Invalid training key",
-        )
+        if self.source == "mav6d":
+            from .mav6d import K
+
+            require(
+                self.camera == K
+                and (self.width, self.height) == (1920, 1080)
+                and self.model == "Phantom4",
+                "Wrong MAV6D calibration or model",
+            )
+            require(
+                re.fullmatch(r"[0-9]{2}_[0-9]{4}", self.group)
+                and re.fullmatch(r"[1-9][0-9]*\.jpg", self.frame),
+                "Invalid MAV6D key",
+            )
+        else:
+            require(self.source == "antiuav3d", "Unsupported source")
+            require(
+                re.fullmatch("train_seq_[0-9]{4}", self.group)
+                and re.fullmatch(r"[0-9]{6}\.jpg", self.frame),
+                "Invalid training key",
+            )
         require(
             len(self.xyz) == 3
             and all(map(math.isfinite, self.xyz))
@@ -81,6 +96,10 @@ class Target:
 
     @property
     def projected_center(self):
+        if self.source == "mav6d":
+            from .mav6d import project
+
+            return project(self.xyz)
         x, y, z = self.xyz
         fx, fy, cx, cy = self.camera
         return fx * x / z + cx, fy * y / z + cy

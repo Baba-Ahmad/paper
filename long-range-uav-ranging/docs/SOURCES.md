@@ -10,7 +10,17 @@ Tang et al., [AntiUAV3D, preprint](https://arxiv.org/abs/2612.18553), especially
 * The authors projected oriented 3D cuboids using camera and flight records and inspected the projections. Reference boxes and centre coordinates therefore share a geometric source. A box score measures agreement with those annotations. It cannot independently certify visible silhouette boundaries or physical ranging accuracy.
 * The public identifiers are anonymized. A sequence holdout is evidence of separation by those IDs only. No independent-flight, camera-disjoint or blind-test claim follows. Training membership in upstream pretrained checkpoints must be assessed separately.
 
-## Admission of another dataset
+## MAV6D indoor control
+
+[Zheng et al., IEEE Transactions on Robotics, 2024](https://doi.org/10.1109/TRO.2024.3400938) describe the motion-capture registration and camera model. The [authors' release](https://github.com/WindyLab/MAV6D) links the public data. Cite the original work when using these controls. No third-party images, poses or keypoint labels are redistributed.
+
+The [fixed manifest](../uavrange/mav6d.sha256) samples 20 frames per sequence from the Phantom 4 training list. Sequences 01/0101, 01/0130 and 02/0203 use frames 20–39. The other four use spaced frame IDs. This convenience sample includes previously studied development sequences. It is unsuitable for a blind test. The two 03 sequences are held out together in the example.
+
+The loader checks each selected path against the pinned training list and checks matching camera and UAV timestamps as integers. The published utility is hashed and never executed. Its fixed Vicon-to-camera transform, camera matrix, distortion coefficients and model geometry define the projection. Rotate the cuboid centre (−0.01, 0.01, −0.055) m and eight corners by the normalized UAV quaternion in xyzw order, add the UAV translation and transform to the camera frame. The centre differs from the Vicon body origin. The range label is the norm of the transformed centre. Apply radial and tangential distortion before converting to pixels. Take the enclosing rectangle of the projected points. Exclude the five projections that cross an image edge instead of changing box dimensions by clipping.
+
+The check against released keypoints verifies agreement with the authors' projection. Both the boxes and ranges depend on the same pose and model. A higher overlap alone cannot demonstrate better physical range accuracy or alignment with the visible outline. Keep this control separate from all long-range metrics.
+
+## Admission of another long-range dataset
 
 An additional source must provide real ground-camera frames, matched 2D UAV boxes, camera intrinsics at the image resolution, and measured or traceable metric 3D centres in the camera frame. Positions published in another frame need a verified transformation and time association. Confirm observations in the 200–300 m slant-range interval from training annotations before admitting the source. A scalar distance and a 2D box do not supply an independently labelled 3D centre.
 

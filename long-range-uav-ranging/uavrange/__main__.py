@@ -34,6 +34,14 @@ def main():
         help="Hold out this sequence for development. Repeatable.",
     )
     a.set_defaults(action="prepare")
+    m = sub.add_parser("mav6d", help="Build the separate near-range Phantom 4 control")
+    m.add_argument("--out", type=Path, required=True)
+    m.add_argument("--local", type=Path, help="MAV6D root containing util.py and phantom4/")
+    m.add_argument("--cache", type=Path, default=Path(".cache"))
+    m.add_argument(
+        "--val-group", action="append", default=[], help="Hold out a group, e.g. 03_0310"
+    )
+    m.set_defaults(action="mav6d")
     c = sub.add_parser("catalog", help="Get AntiUAV3D train labels and calibration without images")
     c.add_argument("--out", type=Path, required=True, help="New CSV path")
     c.add_argument("--cache", type=Path, default=Path(".cache"))
@@ -45,14 +53,27 @@ def main():
     )
     v.add_argument("bundle", type=Path)
     v.set_defaults(action="verify")
+    b = sub.add_parser(
+        "compare", help="Compare boxes and slant ranges on the same development images"
+    )
+    b.add_argument("bundle", type=Path)
+    b.add_argument("--template", action="store_true", help="Create an empty predictions CSV")
+    b.add_argument("--raw", type=Path)
+    b.add_argument("--refined", type=Path)
+    b.add_argument("--out", type=Path, required=True)
+    b.set_defaults(action="compare")
     args = p.parse_args()
     try:
-        if args.action == "prepare":
-            if args.per_cell < 0:
+        if args.action in ("prepare", "mav6d"):
+            if args.action == "prepare" and args.per_cell < 0:
                 p.error("--per-cell cannot be negative")
             prepare(args)
         elif args.action == "catalog":
             catalog(args)
+        elif args.action == "compare":
+            from .compare import run
+
+            run(args)
         else:
             verify(args.bundle)
     except (OSError, ValueError, KeyError, BadZipFile) as exc:

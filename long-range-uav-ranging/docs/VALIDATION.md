@@ -42,6 +42,14 @@ The 140 selected JPEGs have unique SHA-256 values. Their camera-to-centre distan
 | all-xyz.csv | fa7dd5261f01951f0fa1adbd29f96efcad230d397b999e87f231078b524dfb03 |
 | Starter checksums.sha256 | b9fed31657275eedfe9878eab99cfa4877691d13814882ca4b319bfc731bfcde |
 
+## Indoor control and paired evaluation
+
+Using the [documented holdouts](../README.md#indoor-control), two local preparations returned identical ledgers covering 274 files. The sample contains 135 unique JPEG hashes across seven training sequence IDs. Of 140 candidates, five projected boxes in 03/0301 extended outside the frame. The accepted camera-to-cuboid-centre distances span 1.705–5.262 m. For 20 frames of 01/0130, all nine projected points agreed with the released normalized keypoints within 0.002 pixels per axis. The split has 100 training and 35 development images.
+
+The local check used Python 3.12 with Pillow 12.0.0 and previously downloaded publisher files. The SharePoint download route was not tested against the live service in this run. Run `MAV6D_ROOT=/path/to/MAV6D python -m unittest discover -s tests -v` for the optional integration test. The source manifest SHA-256 is `9ce0ab6078f6d8c14319133e5b3581f0f6800b1337e87c60241b8de9c412a0b1`. The Linux ledger SHA-256 is `ca1eca39b9c880dcfa95c437aced7d56dc62efcfac102e2c9dec4805f3dcf0f7`.
+
+The AntiUAV3D long catalog was regenerated from the pinned training metadata and matched the hash above. The comparison command was exercised on the indoor control and a separate 21-image AntiUAV3D training sample using deliberately offset predictions and missing rows. These are arithmetic checks only. No detector, box correction method or range estimator was trained or evaluated in this check.
+
 ## Checking an alternative source
 
 The [SRCF-UAV velocity-v2 annotations](https://huggingface.co/datasets/mingmingmo/SRCF-UAV/tree/d1df7ac95ce3293db01e1ff6f42042c516c816ea/annotations/velocity-v2) were screened separately. The training camera keyframes have identity ego poses in the archived coordinates. A rotation of the camera axes preserves distance. Using the archived centre and camera translations gave a maximum of 18.863 m across 15,527 training camera keyframes. This release does not supply the required long-range observations in that partition. The check requires only the original annotation ZIP in the working directory.

@@ -10,7 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import __version__
+from . import __version__, mav6d
 from .anti_fetch import REVISION, TRAIN_SHA256, AntiSource
 from .sources import (
     Target,
@@ -163,34 +163,47 @@ def prepare(args):
     with TemporaryDirectory(dir=out.parent, prefix=".prepare-") as tmp:
         root = Path(tmp) / "bundle"
         root.mkdir()
-        with AntiSource(args.cache / "anti", args.anti_local) as src:
-            print("Reading and validating AntiUAV3D training annotations", flush=True)
-            pool = anti_targets(src.annotations())
-            targets = select(pool, args.band, args.per_cell)
-            eligible = {r.group for r in targets}
-            require(val <= eligible, f"Unknown validation groups: {sorted(val - eligible)}")
-            require(eligible - val, "No AntiUAV3D training group left")
-            print(f"Selected {len(targets)} of {len(pool)} training records", flush=True)
-            data = emit(root / "antiuav3d", anti_images(src, targets), val, seen)
-            meta["sources"]["antiuav3d"] = {
-                "selected": data,
-                "train_pool": summary(pool),
-                "revision": REVISION,
-                "train_json_sha256": TRAIN_SHA256,
-                "band": args.band,
-                "cap_per_group_per_100m": args.per_cell,
-            }
-        (root / "summary.json").write_text(
-            json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf8"
-        )
-        # All artifacts included, including each label. No absolute paths in the ledger.
-        with (root / "checksums.sha256").open("w", encoding="utf8", newline="\n") as ledger:
-            for p in sorted(root.rglob("*")):
-                if p.is_file() and p.name != "checksums.sha256":
-                    ledger.write(f"{digest(p)}  {p.relative_to(root).as_posix()}\n")
-        verify(root)
+        if getattr(args, "action", "prepare") == "mav6d":
+            source = mav6d.Source(args.local or args.cache / "mav6d", args.local is not None)
+            data = emit(root / "mav6d", source.records(), val, seen)
+            meta["sources"]["mav6d"] = {**mav6d.metadata(), "selected": data}
+        else:
+            prepare_anti(args, root, val, seen, meta)
+        finish(root, meta)
         root.rename(out)
     print(f"Saved {out}")
+
+
+def prepare_anti(args, root, val, seen, meta):
+    with AntiSource(args.cache / "anti", args.anti_local) as src:
+        print("Reading and validating AntiUAV3D training annotations", flush=True)
+        pool = anti_targets(src.annotations())
+        targets = select(pool, args.band, args.per_cell)
+        eligible = {r.group for r in targets}
+        require(val <= eligible, f"Unknown validation groups: {sorted(val - eligible)}")
+        require(eligible - val, "No AntiUAV3D training group left")
+        print(f"Selected {len(targets)} of {len(pool)} training records", flush=True)
+        data = emit(root / "antiuav3d", anti_images(src, targets), val, seen)
+        meta["sources"]["antiuav3d"] = {
+            "selected": data,
+            "train_pool": summary(pool),
+            "revision": REVISION,
+            "train_json_sha256": TRAIN_SHA256,
+            "band": args.band,
+            "cap_per_group_per_100m": args.per_cell,
+        }
+
+
+def finish(root, meta):
+    (root / "summary.json").write_text(
+        json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf8"
+    )
+    # All artifacts included, including each label. No absolute paths in the ledger.
+    with (root / "checksums.sha256").open("w", encoding="utf8", newline="\n") as ledger:
+        for p in sorted(root.rglob("*")):
+            if p.is_file() and p.name != "checksums.sha256":
+                ledger.write(f"{digest(p)}  {p.relative_to(root).as_posix()}\n")
+    verify(root)
 
 
 def read_rows(path, fields):
@@ -221,16 +234,21 @@ def verify(root):
         checked.add(name)
     require(checked == set(files), "Some files are missing from the checksum ledger")
     meta = json.loads((root / "summary.json").read_text(encoding="utf8"))
-    require(set(meta["sources"]) == {"antiuav3d"}, "Unknown sources")
+    require(set(meta["sources"]) in ({"antiuav3d"}, {"mav6d"}), "Unknown sources")
     val = set(meta["validation_groups"])
     seen, groups = set(), set()
     expected = {"summary.json"}
     for name, details in meta["sources"].items():
-        require(
-            details["revision"] == REVISION and details["train_json_sha256"] == TRAIN_SHA256,
-            "Unexpected AntiUAV3D release",
-        )
-        require(details["band"] in ("long", "all"), "Invalid range selection")
+        if name == "mav6d":
+            require(
+                all(details[k] == v for k, v in mav6d.metadata().items()), "Wrong MAV6D provenance"
+            )
+        else:
+            require(
+                details["revision"] == REVISION and details["train_json_sha256"] == TRAIN_SHA256,
+                "Unexpected AntiUAV3D release",
+            )
+            require(details["band"] in ("long", "all"), "Invalid range selection")
         folder = root / name
         imgs = read_rows(folder / "inputs.csv", INPUT)
         refs = read_rows(folder / "ground_truth.csv", TRUTH)
@@ -278,6 +296,8 @@ def verify(root):
             require(
                 max(abs(a - b) for a, b in zip(bounds, r.xyxy)) < 1e-6, f"YOLO box mismatch {key}"
             )
+        if name == "mav6d":
+            mav6d.verify_images(imgs)
         local_groups = {r.group for r in rows}
         require(local_groups - val, "No training groups")
         if local_groups & val:
