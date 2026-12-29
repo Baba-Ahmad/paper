@@ -1,45 +1,36 @@
 {
   "sources": {
     "antiuav3d": {
-      "band": "all",
-      "cap_per_group_per_100m": 3,
+      "band": "long",
+      "cap_per_group_per_100m": 20,
       "revision": "0c79a70bf2ce91c357534d9e2966049fad0e10b0",
       "selected": {
         "by_band_m": {
-          "[0,100)": 36,
-          "[100,200)": 45,
-          "[200,300)": 21,
-          "[300,400)": 1
+          "[200,300)": 140
         },
         "by_group": {
-          "train_seq_0001": 3,
-          "train_seq_0002": 6,
-          "train_seq_0004": 6,
-          "train_seq_0005": 6,
-          "train_seq_0006": 6,
-          "train_seq_0007": 3,
-          "train_seq_0008": 6,
-          "train_seq_0009": 6,
-          "train_seq_0010": 3,
-          "train_seq_0011": 3,
-          "train_seq_0013": 4,
-          "train_seq_0015": 9,
-          "train_seq_0016": 6,
-          "train_seq_0017": 6,
-          "train_seq_0018": 6,
-          "train_seq_0019": 6,
-          "train_seq_0020": 3,
-          "train_seq_0021": 6,
-          "train_seq_0022": 9
+          "train_seq_0004": 20,
+          "train_seq_0006": 20,
+          "train_seq_0008": 20,
+          "train_seq_0013": 20,
+          "train_seq_0015": 20,
+          "train_seq_0021": 20,
+          "train_seq_0022": 20
         },
         "by_model": {
-          "drone_M400": 15,
-          "drone_M4E": 88
+          "drone_M400": 40,
+          "drone_M4E": 100
         },
         "distance_definition": "camera_slant_m",
-        "observations": 103,
-        "short_side_under_16_in_slant_band": 6,
-        "slant_200_to_300": 21
+        "max_slant_m": 298.6305344330668,
+        "min_slant_m": 200.95411255572787,
+        "observations": 140,
+        "short_side_under_16_by_group_in_slant_band": {
+          "train_seq_0004": 19,
+          "train_seq_0006": 20
+        },
+        "short_side_under_16_in_slant_band": 39,
+        "slant_200_to_300": 140
       },
       "train_json_sha256": "b24a69378a895f7ff3e9a4f2a2e8f9660447bdb76a68a12320713ce21da19f50",
       "train_pool": {
@@ -75,36 +66,21 @@
           "drone_M4E": 77993
         },
         "distance_definition": "camera_slant_m",
+        "max_slant_m": 300.0018067655592,
+        "min_slant_m": 3.601550406966288,
         "observations": 81831,
+        "short_side_under_16_by_group_in_slant_band": {
+          "train_seq_0004": 584,
+          "train_seq_0006": 1136
+        },
         "short_side_under_16_in_slant_band": 1720,
         "slant_200_to_300": 6911
-      }
-    },
-    "ruseno": {
-      "archive_sha256": "8fe3d6e329c72debf2ad24e0708e83bf2ef460e9ce37ad6f382b14e9e8b6302d",
-      "dataset_doi": "10.23642/USN.29819858",
-      "selected": {
-        "by_band_m": {
-          "[0,100)": 297
-        },
-        "by_group": {
-          "Kongsberg": 124,
-          "Vestfold": 173
-        },
-        "by_model": {
-          "DJI Air 2S": 124,
-          "DJI Mavic 3 Enterprise": 173
-        },
-        "distance_definition": "reported_folder_m",
-        "observations": 297,
-        "short_side_under_16_in_slant_band": null,
-        "slant_200_to_300": null
       }
     }
   },
   "validation_groups": [
-    "Vestfold",
-    "train_seq_0013"
+    "train_seq_0006",
+    "train_seq_0022"
   ],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

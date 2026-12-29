@@ -3,21 +3,12 @@
 import json
 import math
 import re
-import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
-from pathlib import Path, PurePosixPath
-from urllib.request import urlopen
-from zipfile import ZipFile
 
 from PIL import Image
-
-RUSENO = "https://dataverse.no/api/access/datafile/267374"
-RUSENO_SHA256 = "8fe3d6e329c72debf2ad24e0708e83bf2ef460e9ce37ad6f382b14e9e8b6302d"
-RUSENO_BYTES = 258412645
-SITES = {"Kongsberg": ("DJI Air 2S", 124), "Vestfold": ("DJI Mavic 3 Enterprise", 173)}
 
 
 def require(ok, message):
@@ -50,8 +41,8 @@ class Target:
     height: int
     xyxy: tuple
     distance: float
-    xyz: tuple = ()
-    camera: tuple = ()
+    xyz: tuple
+    camera: tuple
 
     def __post_init__(self):
         require(self.width > 0 and self.height > 0, "Invalid image dimensions")
@@ -61,29 +52,38 @@ class Target:
             f"Invalid original box for {self.group}/{self.frame}",
         )
         require(math.isfinite(self.distance) and self.distance > 0, "Invalid distance")
+        require(self.source == "antiuav3d", "Unsupported source")
         require(
-            re.fullmatch(r"[a-zA-Z0-9_-]+", self.group)
-            and re.fullmatch(r"[a-zA-Z0-9_.-]+\.jpg", self.frame),
-            "Unsafe input key",
+            re.fullmatch("train_seq_[0-9]{4}", self.group)
+            and re.fullmatch(r"[0-9]{6}\.jpg", self.frame),
+            "Invalid training key",
         )
-        if self.source == "antiuav3d":
-            require(
-                len(self.xyz) == 3
-                and self.xyz[2] > 0
-                and math.isclose(math.hypot(*self.xyz), self.distance, rel_tol=1e-12),
-                "Inconsistent camera-centre distance",
-            )
-            require(
-                len(self.camera) == 4
-                and all(map(math.isfinite, self.camera))
-                and min(self.camera[:2]) > 0,
-                "Invalid calibration",
-            )
-        else:
-            require(
-                self.source == "ruseno" and not self.xyz and not self.camera,
-                "Unsupported measurement convention",
-            )
+        require(
+            len(self.xyz) == 3
+            and all(map(math.isfinite, self.xyz))
+            and self.xyz[2] > 0
+            and math.isclose(math.hypot(*self.xyz), self.distance, rel_tol=1e-12),
+            "Missing XYZ or inconsistent camera-centre distance",
+        )
+        require(
+            len(self.camera) == 4
+            and all(map(math.isfinite, self.camera))
+            and min(self.camera[:2]) > 0,
+            "Missing or invalid camera calibration",
+        )
+        # This release projects cuboids. Check alignment without equating a
+        # projected 3D centre to the midpoint of the enclosing rectangle.
+        u, v = self.projected_center
+        require(
+            x1 <= u <= x2 and y1 <= v <= y2,
+            f"Projected centre outside source box for {self.group}/{self.frame}",
+        )
+
+    @property
+    def projected_center(self):
+        x, y, z = self.xyz
+        fx, fy, cx, cy = self.camera
+        return fx * x / z + cx, fy * y / z + cy
 
     @property
     def key(self):
@@ -123,6 +123,7 @@ def anti_record(row):
     info = row["image_info"]
     (fx, skew, cx), (yx, fy, cy), bottom = info["intrinsic"]
     require(skew == yx == 0 and list(bottom) == [0, 0, 1], "Unexpected pinhole matrix")
+    require(len(labels["box"][0]) == 9, "Missing components in 3D box")
     xyz = tuple(labels["box"][0][:3])
     return Target(
         "antiuav3d",
@@ -163,25 +164,6 @@ def select(targets, band, per_cell):
     return sorted(result, key=lambda r: r.key)
 
 
-def ruseno_archive(local: Path | None, cache: Path):
-    path = local if local else cache / "ruseno.zip"
-    if not local and not path.exists():
-        cache.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=cache) as tmp:
-            staged = Path(tmp) / "download"
-            with urlopen(RUSENO, timeout=120) as response, staged.open("wb") as f:
-                for chunk in iter(lambda: response.read(1 << 20), b""):
-                    require(f.tell() + len(chunk) <= RUSENO_BYTES, "Unexpected archive size")
-                    f.write(chunk)
-            require(digest(staged) == RUSENO_SHA256, "Source download checksum mismatch")
-            staged.replace(path)
-    require(
-        path.stat().st_size == RUSENO_BYTES and digest(path) == RUSENO_SHA256,
-        f"Expected the pinned DataverseNO V1 archive at {path}",
-    )
-    return path
-
-
 def from_yolo(label, width, height):
     fields = label.split()
     require(len(fields) == 5 and fields[0] == "0", "Expected a single class-0 UAV")
@@ -192,49 +174,3 @@ def from_yolo(label, width, height):
         (cx + w / 2) * width,
         (cy + h / 2) * height,
     )
-
-
-def ruseno_rows(archive):
-    """Only read images and labels belonging to the original YOLO training subset."""
-    with ZipFile(archive) as z:
-        paths = [PurePosixPath(n) for n in z.namelist() if n.endswith(".jpg")]
-        for site, (model, expected) in SITES.items():
-            by_distance = defaultdict(list)
-            train = {}
-            for p in paths:
-                if len(p.parts) != 5:
-                    continue
-                _, family, section, sub, name = p.parts
-                if family == f"DistanceEstimation{site}Dataset" and section == "images":
-                    by_distance[name].append(p)
-                if family == f"YOLOtrained{site}Dataset" and (section, sub) == ("train", "images"):
-                    require(name not in train, "Duplicate training image")
-                    train[name] = p
-            require(len(train) == expected, f"Unexpected number of {site} training images")
-            for name, p in sorted(train.items()):
-                matches = by_distance[name]
-                require(len(matches) == 1, f"Missing or ambiguous distance for {name}")
-                q = matches[0]
-                raw = z.read(str(p))
-                require(raw == z.read(str(q)), f"Image disagreement for {name}")
-                labels = [
-                    z.read(str(path.with_suffix(".txt")).replace("/images/", "/labels/"))
-                    .decode("utf-8")
-                    .strip()
-                    for path in (p, q)
-                ]
-                require(labels[0] == labels[1], f"Box disagreement for {name}")
-                w, h = jpeg_size(raw)
-                yield (
-                    Target(
-                        "ruseno",
-                        site,
-                        name,
-                        model,
-                        w,
-                        h,
-                        from_yolo(labels[0], w, h),
-                        float(q.parent.name),
-                    ),
-                    raw,
-                )

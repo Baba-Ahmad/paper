@@ -1,12 +1,12 @@
 """Unit checks never appear as results. Integration checks read publisher files."""
 
 import csv
-import hashlib
 import json
 import math
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,8 +18,6 @@ from uavrange.sources import (
     anti_targets,
     digest,
     from_yolo,
-    ruseno_archive,
-    ruseno_rows,
     select,
 )
 
@@ -36,7 +34,7 @@ def point(x=0.0, z=200.0, i=0, seq="train_seq_0001"):
         (3.25, 1, 28, 20),
         math.hypot(x, z),
         (x, 0, z),
-        (20, 20, 15, 10),
+        (8, 8, 15, 10),
     )
 
 
@@ -57,7 +55,7 @@ class MeasurementTests(unittest.TestCase):
         for v, w in zip(from_yolo(fields, 30, 20), a.xyxy):
             self.assertAlmostEqual(v, w)
         with self.assertRaises(ValueError):
-            Target("ruseno", "Vestfold", "abc.jpg", "uav", 20, 20, (0, 0, 0, 15), 5)
+            replace(a, xyxy=(0, 0, 0, 15))
         with self.assertRaises(ValueError):
             from_yolo("0 0.3", 30, 20)
 
@@ -79,24 +77,35 @@ class MeasurementTests(unittest.TestCase):
             ),
         )
 
-    def test_invalid_distance_or_calibration_raises(self):
-        with self.assertRaises(ValueError):
-            point(z=float("nan"))
-        with self.assertRaises(ValueError):
-            Target(
-                "antiuav3d",
-                "train_seq_0001",
-                "0.jpg",
-                "uav",
-                20,
-                20,
-                (0, 0, 12, 15),
-                5,
-                (0, 0, 6),
-                (1, 1, 0, 0),
-            )
-        with self.assertRaises(ValueError):
-            Target("ruseno", "Kongsberg", "0.jpg", "uav", 20, 20, (0, 0, 12, 15), 5, (0, 0, 5))
+    def test_missing_or_nonfinite_position_fails(self):
+        for xyz in [(), (0, 0), (math.nan, 0, 1), (0, 0, -200), (0, 0, 0)]:
+            with self.subTest(xyz=xyz), self.assertRaises(ValueError):
+                replace(point(), xyz=xyz)
+
+    def test_bad_intrinsics_fail(self):
+        for k in [(), (1, 0, 15, 10), (1, 1, math.nan, 10)]:
+            with self.subTest(k=k), self.assertRaises(ValueError):
+                replace(point(), camera=k)
+
+    def test_mismatched_range_fails(self):
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            replace(point(160, 120), distance=120)
+
+    def test_projected_center_differs_from_box_midpoint(self):
+        a = point()
+        self.assertEqual(a.projected_center, (15, 10))
+        self.assertNotEqual(a.projected_center, (15.625, 10.5))
+        with self.assertRaisesRegex(ValueError, "outside source box"):
+            replace(a, xyxy=(1, 1, 2, 2))
+
+    def test_other_sources_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported source"):
+            replace(point(), source="distance_only")
+
+    def test_camera_axis_order(self):
+        p = replace(point(), xyz=(3, -4, 200), distance=math.sqrt(40025))
+        self.assertAlmostEqual(p.projected_center[0], 15.12)
+        self.assertAlmostEqual(p.projected_center[1], 9.84)
 
     def test_refuse_overwrite(self):
         with (
@@ -104,13 +113,6 @@ class MeasurementTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "Output exists"),
         ):
             prepare(SimpleNamespace(out=Path(tmp)))
-
-    def test_untrusted_archive_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            f = Path(tmp) / "bad.zip"
-            f.touch()
-            with self.assertRaises(ValueError):
-                ruseno_archive(f, Path(tmp))
 
 
 @unittest.skipUnless(os.environ.get("UAVRANGE_CACHE"), "requires the documented release cache")
@@ -132,41 +134,57 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len({r.group for r in subset if r.short_side < 16}), 2)
         self.assertEqual(sum(200 <= r.xyz[2] < 300 for r in rows), 6912)
 
-    def test_unique_ruseno_training_records(self):
-        z = ruseno_archive(self.cache / "ruseno.zip", self.cache)
-        by_hash = {hashlib.sha256(image).hexdigest(): r for r, image in ruseno_rows(z)}
-        self.assertEqual(len(by_hash), 297)
-        self.assertEqual(sum(r.group == "Kongsberg" for r in by_hash.values()), 124)
-        self.assertEqual(
-            {min(r.distance for r in by_hash.values()), max(r.distance for r in by_hash.values())},
-            {4, 75},
+        self.assertEqual(sum(r.model == "drone_M4E" for r in subset), 6311)
+        self.assertEqual(sum(r.model == "drone_M400" for r in subset), 600)
+        self.assertTrue(
+            all(
+                math.isclose(math.sqrt(sum(v * v for v in r.xyz)), r.distance, abs_tol=1e-9)
+                for r in subset
+            )
         )
-        self.assertTrue(all(not r.xyz and not r.camera for r in by_hash.values()))
 
     def test_real_bundle_and_tamper_detection(self):
         args = SimpleNamespace(
             cache=self.cache,
             out=self.out,
-            source="both",
-            val_group=["train_seq_0013", "Vestfold"],
-            band="all",
-            per_cell=3,
+            source="antiuav3d",
+            val_group=["train_seq_0006", "train_seq_0022"],
+            band="long",
+            per_cell=20,
             anti_local=None,
-            ruseno_zip=self.cache / "ruseno.zip",
         )
         # This test is offline after the README quick start.
         with patch.object(AntiSource, "_range", side_effect=AssertionError("cache miss")):
             prepare(args)
         with (self.out / "antiuav3d" / "inputs.csv").open() as f:
             rows = list(csv.DictReader(f))
-        self.assertEqual(len(rows), 103)
-        self.assertEqual(sum(r["partition"] == "val" for r in rows), 4)
+        self.assertEqual(len(rows), 140)
+        self.assertEqual(sum(r["partition"] == "val" for r in rows), 40)
         self.assertEqual(
             json.loads((self.out / "summary.json").read_text())["sources"]["antiuav3d"]["selected"][
                 "slant_200_to_300"
             ],
-            21,
+            140,
         )
+        with (self.out / "antiuav3d" / "ground_truth.csv").open() as f:
+            refs = {r["id"]: r for r in csv.DictReader(f)}
+        groups = {"train": set(), "val": set()}
+        for r in rows:
+            g = refs[r["id"]]
+            groups[r["partition"]].add(g["group"])
+            x, y, z = (float(g[k]) for k in ("x_m", "y_m", "z_m"))
+            distance = math.sqrt(x * x + y * y + z * z)
+            self.assertTrue(200 <= distance < 300)
+            self.assertAlmostEqual(float(g["slant_m"]), distance)
+            self.assertAlmostEqual(
+                float(g["projected_x_px"]), float(r["fx_px"]) * x / z + float(r["cx_px"])
+            )
+            self.assertAlmostEqual(
+                float(g["projected_y_px"]), float(r["fy_px"]) * y / z + float(r["cy_px"])
+            )
+        self.assertFalse(groups["train"] & groups["val"])
+        self.assertEqual(len(groups["train"]), 5)
+        self.assertEqual(len(groups["val"]), 2)
         bad = next((self.out / "antiuav3d" / "labels" / "train").glob("*.txt"))
         initial = digest(bad)
         bad.write_text("0 0.5 0.5 0.5 0.5\n")

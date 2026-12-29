@@ -13,15 +13,12 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .anti_fetch import REVISION, TRAIN_SHA256, AntiSource
 from .sources import (
-    RUSENO_SHA256,
     Target,
     anti_targets,
     digest,
     from_yolo,
     jpeg_size,
     require,
-    ruseno_archive,
-    ruseno_rows,
     select,
 )
 
@@ -54,7 +51,8 @@ TRUTH = (
     "y_m",
     "z_m",
     "slant_m",
-    "reported_distance_m",
+    "projected_x_px",
+    "projected_y_px",
 )
 BBOX = TRUTH[6:10]
 COORDS = TRUTH[11:14]
@@ -70,28 +68,30 @@ def truth(r):
         r.model,
         *r.xyxy,
         r.short_side,
-        *(r.xyz or ("",) * 3),
-        r.distance if r.xyz else "",
-        "" if r.xyz else r.distance,
+        *r.xyz,
+        r.distance,
+        *r.projected_center,
     )
 
 
 def summary(rows):
-    far = [r for r in rows if r.source == "antiuav3d" and 200 <= r.distance < 300]
+    far = [r for r in rows if 200 <= r.distance < 300]
+    tiny = [r for r in far if r.short_side < 16]
     return {
         "observations": len(rows),
         "by_group": dict(Counter(r.group for r in rows)),
         "by_model": dict(Counter(r.model for r in rows)),
         "by_band_m": dict(Counter(r.band for r in rows)),
-        "distance_definition": "camera_slant_m" if rows[0].xyz else "reported_folder_m",
-        "slant_200_to_300": len(far) if rows[0].xyz else None,
-        "short_side_under_16_in_slant_band": sum(r.short_side < 16 for r in far)
-        if rows[0].xyz
-        else None,
+        "distance_definition": "camera_slant_m",
+        "slant_200_to_300": len(far),
+        "short_side_under_16_in_slant_band": len(tiny),
+        "short_side_under_16_by_group_in_slant_band": dict(Counter(r.group for r in tiny)),
+        "min_slant_m": min(r.distance for r in rows),
+        "max_slant_m": max(r.distance for r in rows),
     }
 
 
-def emit(folder, iterable, validation, seen, *, decoded=False):
+def emit(folder, iterable, validation, seen):
     name = folder.name
     folder.mkdir()
     selected = []
@@ -103,8 +103,7 @@ def emit(folder, iterable, validation, seen, *, decoded=False):
         inputs.writerow(INPUT)
         labels.writerow(TRUTH)
         for r, data in iterable:
-            if not decoded:
-                require(jpeg_size(data) == (r.width, r.height), f"Image size mismatch for {r.key}")
+            require(jpeg_size(data) == (r.width, r.height), f"Image size mismatch for {r.key}")
             h = sha256(data).hexdigest()
             require(h not in seen, f"Duplicate image bytes for {r.key} and {seen.get(h)}")
             seen[h] = r.key
@@ -115,12 +114,10 @@ def emit(folder, iterable, validation, seen, *, decoded=False):
                 (folder / p).parent.mkdir(parents=True, exist_ok=True)
             (folder / path).write_bytes(data)
             (folder / lab).write_text("0 " + " ".join(map(str, r.yolo())) + "\n", encoding="ascii")
-            inputs.writerow(
-                (r.key, split, path.as_posix(), h, r.width, r.height, *(r.camera or ("",) * 4))
-            )
+            inputs.writerow((r.key, split, path.as_posix(), h, r.width, r.height, *r.camera))
             labels.writerow(truth(r))
             selected.append(r)
-            if len(selected) % (20 if name == "antiuav3d" else 100) == 0:
+            if len(selected) % 20 == 0:
                 print(f"{name}: wrote {len(selected)} pairs", flush=True)
     require(selected, f"No images selected from {name}")
     groups = {r.group for r in selected}
@@ -166,46 +163,23 @@ def prepare(args):
     with TemporaryDirectory(dir=out.parent, prefix=".prepare-") as tmp:
         root = Path(tmp) / "bundle"
         root.mkdir()
-        allowed = set()
-        if args.source in ("both", "ruseno"):
-            allowed.update(("Kongsberg", "Vestfold"))
-        if args.source in ("both", "antiuav3d"):
-            with AntiSource(args.cache / "anti", args.anti_local) as src:
-                print("Reading and validating AntiUAV3D training annotations", flush=True)
-                pool = anti_targets(src.annotations())
-                targets = select(pool, args.band, args.per_cell)
-                remaining = {r.group for r in targets}
-                allowed.update(remaining)
-                require(val <= allowed, f"Unknown validation groups: {sorted(val - allowed)}")
-                require(remaining - val, "No AntiUAV3D training group left")
-                print(
-                    f"AntiUAV3D: selected {len(targets)} of {len(pool)} training records",
-                    flush=True,
-                )
-                it = anti_images(src, targets)
-                data = emit(root / "antiuav3d", it, val, seen)
-                meta["sources"]["antiuav3d"] = dict(
-                    selected=data,
-                    train_pool=summary(pool),
-                    revision=REVISION,
-                    train_json_sha256=TRAIN_SHA256,
-                    band=args.band,
-                    cap_per_group_per_100m=args.per_cell,
-                )
-        if args.source in ("both", "ruseno"):
-            require(val <= allowed, f"Unknown validation groups: {sorted(val - allowed)}")
-            require({"Kongsberg", "Vestfold"} - val, "No Ruseno training site left")
-            print(
-                "Checking the Ruseno archive and matching training images by site and filename",
-                flush=True,
-            )
-            path = ruseno_archive(args.ruseno_zip, args.cache)
-            data = emit(root / "ruseno", ruseno_rows(path), val, seen, decoded=True)
-            meta["sources"]["ruseno"] = dict(
-                selected=data, archive_sha256=RUSENO_SHA256, dataset_doi="10.23642/USN.29819858"
-            )
-        groups = {g for s in meta["sources"].values() for g in s["selected"]["by_group"]}
-        require(not val - groups, f"Unknown validation groups: {sorted(val - groups)}")
+        with AntiSource(args.cache / "anti", args.anti_local) as src:
+            print("Reading and validating AntiUAV3D training annotations", flush=True)
+            pool = anti_targets(src.annotations())
+            targets = select(pool, args.band, args.per_cell)
+            eligible = {r.group for r in targets}
+            require(val <= eligible, f"Unknown validation groups: {sorted(val - eligible)}")
+            require(eligible - val, "No AntiUAV3D training group left")
+            print(f"Selected {len(targets)} of {len(pool)} training records", flush=True)
+            data = emit(root / "antiuav3d", anti_images(src, targets), val, seen)
+            meta["sources"]["antiuav3d"] = {
+                "selected": data,
+                "train_pool": summary(pool),
+                "revision": REVISION,
+                "train_json_sha256": TRAIN_SHA256,
+                "band": args.band,
+                "cap_per_group_per_100m": args.per_cell,
+            }
         (root / "summary.json").write_text(
             json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf8"
         )
@@ -233,13 +207,6 @@ def read_rows(path, fields):
     return rows
 
 
-def parse_optional(row, fields):
-    vals = [row[k] for k in fields]
-    if all(x == "" for x in vals):
-        return ()
-    return tuple(map(float, vals))
-
-
 def verify(root):
     files = {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
     require(not any(p.is_symlink() for p in root.rglob("*")), "Unexpected symbolic link")
@@ -254,22 +221,16 @@ def verify(root):
         checked.add(name)
     require(checked == set(files), "Some files are missing from the checksum ledger")
     meta = json.loads((root / "summary.json").read_text(encoding="utf8"))
-    require(meta["sources"] and set(meta["sources"]) <= {"antiuav3d", "ruseno"}, "Unknown sources")
+    require(set(meta["sources"]) == {"antiuav3d"}, "Unknown sources")
     val = set(meta["validation_groups"])
     seen, groups = set(), set()
     expected = {"summary.json"}
     for name, details in meta["sources"].items():
-        if name == "antiuav3d":
-            require(
-                details["revision"] == REVISION and details["train_json_sha256"] == TRAIN_SHA256,
-                "Unexpected AntiUAV3D release",
-            )
-        else:
-            require(
-                details["archive_sha256"] == RUSENO_SHA256
-                and details["dataset_doi"] == "10.23642/USN.29819858",
-                "Unexpected Ruseno release",
-            )
+        require(
+            details["revision"] == REVISION and details["train_json_sha256"] == TRAIN_SHA256,
+            "Unexpected AntiUAV3D release",
+        )
+        require(details["band"] in ("long", "all"), "Invalid range selection")
         folder = root / name
         imgs = read_rows(folder / "inputs.csv", INPUT)
         refs = read_rows(folder / "ground_truth.csv", TRUTH)
@@ -278,12 +239,7 @@ def verify(root):
         rows = []
         for key, i in imgs.items():
             g = refs[key]
-            is_anti = name == "antiuav3d"
             require(g["source_split"] == "train" and g["source"] == name, "Wrong source split")
-            require(
-                bool(g["slant_m"]) == is_anti and bool(g["reported_distance_m"]) != is_anti,
-                "Mixed distance conventions",
-            )
             r = Target(
                 name,
                 g["group"],
@@ -292,10 +248,16 @@ def verify(root):
                 int(i["width_px"]),
                 int(i["height_px"]),
                 tuple(float(g[k]) for k in BBOX),
-                float(g["slant_m"] or g["reported_distance_m"]),
-                parse_optional(g, COORDS),
-                parse_optional(i, INPUT[6:]),
+                float(g["slant_m"]),
+                tuple(float(g[k]) for k in COORDS),
+                tuple(float(i[k]) for k in INPUT[6:]),
             )
+            if details["band"] == "long":
+                require(200 <= r.distance < 300, "Image outside the long-range band")
+            for field, value in zip(("projected_x_px", "projected_y_px"), r.projected_center):
+                require(
+                    math.isclose(float(g[field]), value, abs_tol=1e-9), "Incorrect projected centre"
+                )
             groups.add(r.group)
             rows.append(r)
             part = "val" if r.group in val else "train"

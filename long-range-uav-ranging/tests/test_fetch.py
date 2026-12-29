@@ -79,15 +79,15 @@ class AntiFetchTests(unittest.TestCase):
                     # A cached replay must work without the network.
                     src._range = lambda *_: self.fail("cache miss")
                 self.assertEqual(len(src.annotations()), 115434813)
-                first = src.image("train_seq_0001", "000000.jpg")
+                first = src.image("train_seq_0004", "000583.jpg")
                 self.assertEqual(
                     hashlib.sha256(first).hexdigest(),
-                    "4893056b80bf0217ec4324a5c758f438b8d8020a47d93c6704cbaedca9b80785",
+                    "864116c369da9464b41b5a938987a2c321d6509c935d4186671e00a72c183883",
                 )
-                raw = src.image("train_seq_0004", "002858.jpg")
+                raw = src.image("train_seq_0013", "008162.jpg")
                 self.assertEqual(
                     hashlib.sha256(raw).hexdigest(),
-                    "1c20bed2038bbfe53029009a5dfeddf835aee255a552fe686119891db54a5e28",
+                    "ce9d53de19de76af114577e1ca636a9c87178b8e9df6b42ef9804601fa9cf1d8",
                 )
                 with self.assertRaisesRegex(ValueError, "outside"):
                     src.image("train_seq_0001", "002918.jpg")

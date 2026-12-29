@@ -10,18 +10,12 @@ Tang et al., [AntiUAV3D, preprint](https://arxiv.org/abs/2612.18553), especially
 * The authors projected oriented 3D cuboids using camera and flight records and inspected the projections. Reference boxes and centre coordinates therefore share a geometric source. A box score measures agreement with those annotations. It cannot independently certify visible silhouette boundaries or physical ranging accuracy.
 * The public identifiers are anonymized. A sequence holdout is evidence of separation by those IDs only. No independent-flight, camera-disjoint or blind-test claim follows. Training membership in upstream pretrained checkpoints must be assessed separately.
 
-## Ruseno
+## Admission of another dataset
 
-Neno Ruseno, [Dataset of Drone Distance Estimation, DataverseNO V1](https://doi.org/10.23642/USN.29819858), 2025. Associated study, Ruseno, Chagas and Bechina, [Monocular vision-based drone distance estimation using object detection and regression for airspace monitoring](https://doi.org/10.1016/j.engappai.2026.115278).
+An additional source must provide real ground-camera frames, matched 2D UAV boxes, camera intrinsics at the image resolution, and measured or traceable metric 3D centres in the camera frame. Positions published in another frame need a verified transformation and time association. Confirm observations in the 200–300 m slant-range interval from training annotations before admitting the source. A scalar distance and a 2D box do not supply an independently labelled 3D centre.
 
-* The [archive file](https://dataverse.no/api/access/datafile/267374) has 258,412,645 bytes. Dataverse publishes MD5 `9b759a29ad81fdbb8888dfc533ebdedb`. The converter checks the stronger SHA-256 recorded in the release validation.
-* The server provides one complete ZIP, including other splits. Its download and whole-archive hash cover the complete file. The converter reads image and label members from the original YOLO training subset and the corresponding distance-folder copies only. It never extracts the entire ZIP.
-* The same photographs occur in two folder layouts. The join requires a unique match by site and filename, identical JPEG bytes and identical stripped YOLO label text. A mismatched or missing counterpart causes preparation to fail. The join does not add an observation for the second copy.
-* Kongsberg uses DJI Air 2S, Vestfold uses DJI Mavic 3 Enterprise. The numeric folder gives the reported distance in metres. The converter does not infer camera-centred slant range, a 3D position, independent flight IDs or focal lengths from these folders. Holding out one site also holds out an aircraft type. This is a short-range comparison only.
+* [MMAUD](https://ntu-aris.github.io/MMAUD/) reports a maximum of 100 m for V2 and V3.
+* [LAA3D-real](https://arxiv.org/abs/2511.19057), Section 3.1, estimates camera parameters and fits object poses to video. We could not verify eligible multirotor training observations with independent 3D references in the target band.
+* [SRCF-UAV](https://huggingface.co/datasets/mingmingmo/SRCF-UAV/tree/d1df7ac95ce3293db01e1ff6f42042c516c816ea/annotations/velocity-v2) includes calibration and positions. In the archived velocity-v2 geometry, the farthest of 15,527 training keyframes is 18.86 m. See [the numerical check](VALIDATION.md#checking-an-alternative-source).
 
-## Reuse and excluded sources
-
-This repository supplies a preparation workflow. Original photographs and per-frame labels remain with their publishers and are fetched locally. Check the original terms before sharing derivative data. DataverseNO lists CC BY 4.0 for the Ruseno deposit. The archive also carries separate software and export metadata. No dataset-wide redistribution permission is inferred for AntiUAV3D. Cite the source datasets and record any subset or label transformation in publications.
-
-* [LRDDv3](https://research.coe.drexel.edu/ece/imaple/lrddv3/) is an air-to-air source. The project page reports access on hold, prohibits redistribution, and describes distances to 175 m. It does not supply a 200–300 m comparison here.
-* The [Yurchuk et al. project](https://github.com/Fuzzy-Org/vision-based-uav-ranging-dataset) links to a [Drive archive](https://drive.google.com/file/d/1zMb2W7dmTNch0wMR95ioaPd18JgviKPg/view). Its own `annotations.json` identifies the collection as “Multi-UAV Synthetic Dataset”, version 1.2. The annotation member SHA-256 was `1db1668d2652790dc05ae6c4033d6f3ef992e7e18f6659f99a625f87b7d47464`. This release is excluded from real-data preparation.
+No third-party image or per-frame annotation is mirrored here. Cite Tang et al. and the public release when publishing results. Confirm the original terms before distributing data or derivatives.

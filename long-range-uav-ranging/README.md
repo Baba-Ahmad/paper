@@ -1,17 +1,19 @@
-# Long-range monocular UAV ranging
+# Long-range UAV positioning from one ground camera
 
-Prepare real UAV photographs, object boxes and distance labels from two original releases in a consistent directory layout. The per-object range task asks how far the observed UAV is from a single camera. All examples use training-source records. This repository covers **data preparation**. It contains no trained detector, new range model or accuracy result.
+Prepare real photographs with two linked reference measurements for each UAV. The position is the annotated **camera-relative 3D centre (X, Y, Z) in metres**. The slant range is the Euclidean distance from the camera to that same centre. The default interval is **200 ≤ range < 300 m**.
 
-| Source | What the starter prepares | Distance reference | Intended use |
-|---|---:|---|---|
-| [AntiUAV3D-real](https://huggingface.co/datasets/stanginch/AntiUAV3D) | 103 photographs from 19 sequence IDs | Camera-centre slant range computed from XYZ in metres, with intrinsics | Primary long-range development |
-| [Ruseno V1](https://doi.org/10.23642/USN.29819858) | 297 photographs from two sites | Source distance folder in metres, 4–75 m | Separate short-range comparison |
+[AntiUAV3D-real](https://huggingface.co/datasets/stanginch/AntiUAV3D) is the only source in this release. Its public training annotations contain **6,911 eligible observations from seven recording IDs**. The workflow exports images paired with YOLO labels, per-frame calibration and separate reference tables. It does not train a model.
 
-The starter checks that the pipeline works. Its 21 AntiUAV3D photographs at 200–300 m are too few for a method comparison. Use the full annotation catalog to plan sampling. Report each source separately.
+| Dataset view | Observations | What is prepared |
+|---|---:|---|
+| Verified starter | 140 | 100 training and 40 development images with annotations |
+| Long-range catalog | 6,911 | All eligible rows, including 6,311 M4E and 600 M400, without image downloads |
+| Long-range image export | 6,911 requested | Optional full preparation from the same catalog |
+| All-distance catalog | 81,831 | Optional controls with the same XYZ and calibration requirements |
 
-## Quick start
+## Reproduce the starter
 
-Run these commands inside `long-range-uav-ranging` on Linux or macOS. The documented environment uses Python 3.12 and Pillow. No GPU or detector installation is necessary.
+From this folder on Linux or macOS, use Python 3.12 and an internet connection. No GPU is required.
 
 ```bash
 python3 -m venv .venv
@@ -20,66 +22,58 @@ python -m pip install -r requirements.txt
 bash reproduce.sh
 ```
 
-This downloads from the publishers, creates `data/starter`, checks every image and label and runs the tests. Allow about 1 GB of free disk space for the starter, cache and temporary test copies. The original AntiUAV3D ZIP is about 25 GB. Only the training metadata, compressed image index and selected images are retrieved via HTTP ranges. Ruseno provides a single 258 MB ZIP. Leave `.cache` in place to reuse verified downloads.
-
-To check a completed bundle offline or reproduce into a fresh folder, use the corresponding command.
+The script retrieves only selected members of the pinned release, creates `data/long-xyz`, verifies all files and runs the tests. Allow approximately 1 GB of free space for the starter, reusable cache and test copies. Preserve `.cache/` for repeat runs. Preparation refuses to overwrite prior outputs. To check the bundle offline or reproduce into a new location, use the corresponding command.
 
 ```bash
-python -m uavrange verify data/starter
-bash reproduce.sh data/repeat
+python -m uavrange verify data/long-xyz
+bash reproduce.sh data/long-xyz-repeat
 ```
 
-The software refuses to overwrite a bundle. If a connection fails, rerun the same preparation command. Verified AntiUAV3D members are cached individually. A checksum mismatch stops the run. Move the affected cache entry aside before retrieving it again.
+## Get the full reference table
 
-## Choose the data you need
-
-**Get all 6,911 long-range records without downloading images.** This CSV includes camera XYZ, pixel boxes, per-frame calibration and relative image paths. Omit `--band long` for all 81,831 released training annotations.
+The first command produces all 6,911 long-range training rows. The second includes the other distances for controlled comparisons. Neither command requests an image.
 
 ```bash
-python -m uavrange catalog --band long --out data/long.csv
+python -m uavrange catalog --out data/long-xyz.csv
+python -m uavrange catalog --band all --out data/all-xyz.csv
 ```
 
-**Build a larger long-range subset.** The following takes up to 20 images per eligible sequence. It holds out one sequence for development. Replace the ID with the groups chosen for your study.
+## Prepare more images
+
+To retrieve every eligible image, set the sampling cap to zero. A copy of the original ZIP or its extracted directory is preferable for bulk use. Point `--anti-local` to the ZIP or to the directory containing `train/data_info.json` and `trainval/images`. Omitting this option enables network retrieval with one request per uncached image.
 
 ```bash
-python -m uavrange prepare --source antiuav3d --band long --per-cell 20 \
-  --val-group train_seq_0013 --out data/long-development
+python -m uavrange prepare --anti-local /path/to/AntiUAV3D.zip \
+  --band long --per-cell 0 --out data/long-all
 ```
 
-**Prepare all 6,911 long-range images from the original local archive.** Use the unchanged ZIP or an extracted root containing `train/data_info.json` and `trainval/images`. Omitting `--anti-local` enables online retrieval. For many thousands of frames prefer a local source. The remote loader makes a separate request per uncached image.
+A fresh CLI preparation keeps all selected images in training unless you specify `--val-group`. The starter command below illustrates two development groups. Run it in place of the shell script if you only want the data.
 
 ```bash
-python -m uavrange prepare --source antiuav3d --band long --per-cell 0 \
-  --anti-local /path/to/AntiUAV3D.zip --out data/long-all
+python -m uavrange prepare --out data/long-xyz \
+  --val-group train_seq_0006 --val-group train_seq_0022
 ```
 
-**Prepare only Ruseno.** Omit `--ruseno-zip` to download from DataverseNO.
+## Work with the data
 
-```bash
-python -m uavrange prepare --source ruseno \
-  --ruseno-zip /path/to/Dataset-of-Drone-Distance-Estimation.zip --out data/short
-```
+The starter tables live in `data/long-xyz/antiuav3d/`. Join them on `id`. Paths in the image manifest are relative to that directory.
 
-## Read the output
-
-Each source has its own directory, for example `data/starter/antiuav3d/`. Each row represents one target. Join tables on `id` and resolve the image path relative to the source directory.
-
-| File | Contents |
+| File | Fields and purpose |
 |---|---|
-| `inputs.csv` | Image ID, partition, relative path, SHA-256, image dimensions and available camera intrinsics |
-| `ground_truth.csv` | Source keys, group, model, original pixel box, short side, XYZ and source-specific distance fields |
-| `images/{train,val}/` | Original JPEG bytes with unique filenames |
-| `labels/{train,val}/` | One YOLO-format row per image, class 0 for UAV followed by normalized centre x, centre y, width, height |
-| `data.yaml` | Detector dataset configuration when a validation group is requested for that source |
-| Parent `summary.json` and `checksums.sha256` | Selection rules, source identities, counts, and per-file checksums |
+| `inputs.csv` | Image path, key, partition, SHA-256, resolution and per-frame fx, fy, cx, cy in pixels |
+| `ground_truth.csv` | Recording and frame IDs, model, original reference box, short side, X, Y, Z, slant range and projected 3D centre |
+| `images/{train,val}/` | Original JPEG bytes renamed by unique key |
+| `labels/{train,val}/` | YOLO annotations with class 0 for UAV and normalized centre, width and height |
+| `data.yaml` | YOLO configuration, written only for a grouped development split |
+| Parent `summary.json` and `checksums.sha256` | Source version, selected counts, full training counts and integrity ledger |
 
-Blank fields indicate unavailable measurements. Use `slant_m` for AntiUAV3D and `reported_distance_m` for Ruseno. Camera-axis depth is `z_m`. Keep reference boxes, distance, model annotations and XYZ out of automatic inference. The ID, partition, filename and hash are lookup keys only. Training or evaluation software may generate cache files. Work on a copy so the verified original remains unchanged.
+Images and intrinsics are the inference inputs. Use identifiers, file paths and partition labels for lookup only. Keep reference coordinates, projected centres, distance, aircraft labels and boxes out of automatic inference. Work on a copy for detector training because generated cache files invalidate the original ledger.
 
-## Sampling and evaluation boundaries
+## Measurement and split rules
 
-* By default the converter selects up to three frames in each occupied AntiUAV3D sequence and 100 m slant-range interval. It sorts the frame identifiers and takes the middle observation from each of equally spaced portions of the list. The sample deliberately changes the range distribution. `--per-cell 0` retains every eligible record. `--band long` means 200 ≤ range < 300 m. Both switches affect AntiUAV3D only.
-* The starter uses `train_seq_0013` and `Vestfold` as **illustrative development holdouts**. With the Python CLI, no group is held out unless specified. Repeat `--val-group` to hold out several groups. The original source split is always recorded. No official test split is created or scored.
-* A recording ID is a grouping key, not evidence of an independent flight. Ruseno groups by site, where aircraft and site are confounded. No shared long-range score across these two sources is justified.
-* The verifier checks exact-byte duplicates, image dimensions, label alignment, box round trips to within 0.000001 pixel, group membership, calibration conventions, slant range, summary counts and the output ledger. It cannot detect every near-duplicate or establish physical ground truth.
+* X points right, Y down, Z forward in the camera frame. Optical depth is Z. Compute slant range as `sqrt(X² + Y² + Z²)`. Ground-referenced coordinates require a separate surveyed camera transform.
+* Project the reference centre as `u = fx × X / Z + cx` and `v = fy × Y / Z + cy`. The verifier checks that it lies inside the supplied box and preserves it separately from the box midpoint. Agreement is an internal consistency check because the authors generated the boxes from projected 3D cuboids.
+* The starter samples 20 frame IDs from each eligible recording. Within each recording and 100 m interval, frames are sorted by identifier and sampled at equally spaced positions. For the starter only, holding out 0006 and 0022 places both aircraft types and sub-16-pixel targets on each side of the split. These IDs are illustrative development groups. The sample changes the original range distribution.
+* Only the publisher's training partition is eligible. No official test data are used. Recording IDs do not establish independent flights. The small sample is for pipeline verification, with no accuracy or generalization claim.
 
-See [source provenance and exclusions](docs/SOURCES.md) and [release validation](docs/VALIDATION.md). The download code and documentation can be used independently of any model. Keep original datasets and generated bundles out of Git.
+See [provenance](docs/SOURCES.md) and [validation results](docs/VALIDATION.md) for the evidence, limitations and reproduction hashes. This repository stores preparation code, tests and aggregate counts. The source images and per-frame labels are retrieved locally.
