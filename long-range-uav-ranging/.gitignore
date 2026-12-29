@@ -1,0 +1,16 @@
+.cache/
+.venv/
+__pycache__/
+*.py[cod]
+data/
+outputs/
+*.zip
+*.csv
+*.jpg
+*.jpeg
+*.png
+*.pkl
+*.pt
+*.pth
+.DS_Store
+.ruff_cache/
